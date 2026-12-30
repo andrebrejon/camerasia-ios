@@ -1,0 +1,36 @@
+name: Testar compilacao
+on:
+  push:
+    paths: ['CamerasIA/**', 'project.yml', '.github/workflows/compilar.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Usar o Xcode estavel mais novo
+        run: |
+          XCODE=$(ls -d /Applications/Xcode*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - name: Gerar o projeto
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Compilar para o simulador, sem assinatura
+        run: |
+          xcodebuild build -project CamerasIA.xcodeproj -scheme CamerasIA \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Abrir o app num iPhone simulado
+        run: |
+          ID=$(xcrun simctl list devices available | grep -m1 -E '^ +iPhone' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$ID"
+          xcrun simctl bootstatus "$ID"
+          xcrun simctl install "$ID" build/Build/Products/Debug-iphonesimulator/CamerasIA.app
+          PID=$(xcrun simctl launch "$ID" br.com.camerasia.app | awk '{print $2}')
+          sleep 20
+          kill -0 "$PID" && echo "APP CONTINUA ABERTO"

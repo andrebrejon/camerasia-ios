@@ -1,0 +1,62 @@
+name: Enviar para a Apple
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Usar o Xcode estável mais novo
+        run: |
+          XCODE=$(ls -d /Applications/Xcode*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+      - name: Gerar o projeto
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Gravar a chave da Apple
+        env:
+          KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          printf '%s\n' "$KEY_P8" > "$RUNNER_TEMP/asc.p8"
+      - name: Compilar
+        run: |
+          # Sem assinar aqui: a assinatura de desenvolvimento exigiria um iPhone cadastrado.
+          xcodebuild archive -project CamerasIA.xcodeproj -scheme CamerasIA \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/CamerasIA.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="$TEAM_ID" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+          # Assinatura provisória só para registrar a permissão de notificações no pacote.
+          codesign --force --sign - --entitlements CamerasIA/CamerasIA.entitlements \
+            "$RUNNER_TEMP/CamerasIA.xcarchive/Products/Applications/CamerasIA.app"
+      - name: Assinar para a loja e conferir
+        run: |
+          cp ExportOptions.plist "$RUNNER_TEMP/opcoes.plist"
+          /usr/libexec/PlistBuddy -c "Add :teamID string $TEAM_ID" "$RUNNER_TEMP/opcoes.plist"
+          cp "$RUNNER_TEMP/opcoes.plist" "$RUNNER_TEMP/conferir.plist"
+          /usr/libexec/PlistBuddy -c "Set :destination export" "$RUNNER_TEMP/conferir.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/CamerasIA.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/conferir.plist" -exportPath "$RUNNER_TEMP/conferir" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc.p8" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+          unzip -q "$RUNNER_TEMP"/conferir/*.ipa -d "$RUNNER_TEMP/ipa"
+          codesign -d --entitlements - --xml "$RUNNER_TEMP/ipa/Payload/CamerasIA.app" | plutil -p - | tee "$RUNNER_TEMP/permissoes.txt"
+          grep -q '"aps-environment" => "production"' "$RUNNER_TEMP/permissoes.txt"
+      - name: Enviar para o App Store Connect
+        run: |
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/CamerasIA.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/opcoes.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc.p8" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID"
+      - name: Apagar a chave
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc.p8"

@@ -1,0 +1,5 @@
+*.p8
+*.p12
+*.mobileprovision
+CamerasIA.xcodeproj/
+.DS_Store
